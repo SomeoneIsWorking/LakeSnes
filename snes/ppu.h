@@ -154,8 +154,10 @@ struct Ppu {
   // pixel buffer (xbgr)
   // times 2 for even and odd frame
   uint8_t pixelBuffer[512 * 4 * 239 * 2];
-  // margins: rendered only when marginWidth > 0, never touching the native buffers above
+  // margins: rendered only when marginWidth > 0, never touching the native buffers above;
+  // marginShift moves the view right, widening the left margin by as much as the right narrows
   int marginWidth;
+  int marginShift;
   PpuMarginTile marginTile;
   void* marginContext;
   uint8_t objMarginPixelBuffer[2 * PPU_MAX_MARGIN];
@@ -178,6 +180,8 @@ void ppu_latchHV(Ppu* ppu);
 void ppu_putPixels(Ppu* ppu, uint8_t* pixels);
 // width 0 turns the margins off; provider may be NULL to read the tilemap as the hardware would
 void ppu_setMargins(Ppu* ppu, int width, PpuMarginTile provider, void* context);
+// -width to width: the left margin is width + shift columns, the right width - shift
+void ppu_setMarginShift(Ppu* ppu, int shift);
 // writes (256 + 2 * width) * 2 XRGB words per line, 480 lines, laid out like ppu_putPixels
 void ppu_putWidePixels(Ppu* ppu, uint8_t* pixels);
 
