@@ -76,6 +76,7 @@ static inline void ppu_decodeBgPixel(Ppu* ppu, int x, int y, int layer, uint16_t
 static void ppu_evaluateMarginSprites(Ppu* ppu, int line);
 static int ppu_marginIndex(Ppu* ppu, int x);
 static int ppu_marginLeft(Ppu* ppu);
+static void ppu_runExtraLine(Ppu* ppu, int y);
 static int ppu_marginRight(Ppu* ppu);
 static void ppu_handleOPT(Ppu* ppu, int layer, int* lx, int* ly);
 static void ppu_calculateMode7Starts(Ppu* ppu, int y);
@@ -102,6 +103,11 @@ Ppu* ppu_init(Snes* snes) {
   ppu->marginTile = NULL;
   ppu->marginContext = NULL;
   memset(ppu->marginBuffer, 0, sizeof(ppu->marginBuffer));
+  ppu->extraAbove = 0;
+  ppu->extraBelow = 0;
+  ppu->extraAnchor = 0;
+  ppu->onExtraLine = false;
+  memset(ppu->extraBuffer, 0, sizeof(ppu->extraBuffer));
   return ppu;
 }
 
@@ -328,6 +334,47 @@ void ppu_runLine(Ppu* ppu, int line) {
     ppu->layerCache[0] = ppu->layerCache[1] = ppu->layerCache[2] = ppu->layerCache[3] = -1;
     for(int x = 256; x < 256 + ppu_marginRight(ppu); x++) ppu_handlePixel(ppu, x, line);
   }
+  if(ppu->extraAbove > 0 && line - 1 == ppu->extraAnchor) {
+    for(int y = ppu->extraAnchor - ppu->extraAbove; y < ppu->extraAnchor; y++) ppu_runExtraLine(ppu, y);
+  }
+  if(ppu->extraBelow > 0 && line == 224) {
+    for(int y = 224; y < 224 + ppu->extraBelow; y++) ppu_runExtraLine(ppu, y);
+  }
+}
+
+// an extra line at 0-based screen line y, with the state of the line just drawn
+static void ppu_runExtraLine(Ppu* ppu, int y) {
+  int row = y < 224 ? y - (ppu->extraAnchor - ppu->extraAbove) : ppu->extraAbove + (y - 224);
+  uint32_t* out = ppu->extraBuffer[ppu->evenFrame ? 0 : 1][row];
+  int left = ppu_marginLeft(ppu);
+  int right = ppu_marginRight(ppu);
+  if(ppu->forcedBlank || ppu->mode == 7) {
+    memset(out, 0, sizeof(ppu->extraBuffer[0][0]));
+    return;
+  }
+  ppu->onExtraLine = true;
+  ppu->layerCache[0] = ppu->layerCache[1] = ppu->layerCache[2] = ppu->layerCache[3] = -1;
+  for(int x = -left; x < 256 + right; x++) ppu_handlePixel(ppu, x, y + 1);
+  ppu->onExtraLine = false;
+}
+
+void ppu_setExtraLines(Ppu* ppu, int above, int below, int anchor) {
+  ppu->extraAbove = above < 0 ? 0 : (above > PPU_MAX_EXTRA_LINES ? PPU_MAX_EXTRA_LINES : above);
+  ppu->extraBelow = below < 0 ? 0 : (below > PPU_MAX_EXTRA_LINES ? PPU_MAX_EXTRA_LINES : below);
+  ppu->extraAnchor = anchor < 0 ? 0 : (anchor > 223 ? 223 : anchor);
+}
+
+void ppu_putExtraLines(Ppu* ppu, uint8_t* pixels) {
+  int left = ppu_marginLeft(ppu);
+  int right = ppu_marginRight(ppu);
+  int columns = 256 + left + right;
+  size_t lineBytes = (size_t) columns * 2 * 4;
+  const uint32_t (*frame)[256 + 2 * PPU_MAX_MARGIN] = ppu->extraBuffer[ppu->evenFrame ? 0 : 1];
+  for(int row = 0; row < ppu->extraAbove + ppu->extraBelow; row++) {
+    uint32_t* out = (uint32_t*) (pixels + (size_t) row * 2 * lineBytes);
+    for(int i = 0; i < columns; i++) out[2 * i] = out[2 * i + 1] = frame[row][i];
+    memcpy(pixels + ((size_t) row * 2 + 1) * lineBytes, out, lineBytes);
+  }
 }
 
 void ppu_setMargins(Ppu* ppu, int width, PpuMarginTile provider, void* context) {
@@ -439,6 +486,14 @@ static void ppu_handlePixel(Ppu* ppu, int x, int y) {
       r2 = r; g2 = g; b2 = b;
     }
   }
+  if(ppu->onExtraLine) {
+    int row = y - 1 < 224 ? (y - 1) - (ppu->extraAnchor - ppu->extraAbove) : ppu->extraAbove + (y - 1 - 224);
+    ppu->extraBuffer[ppu->evenFrame ? 0 : 1][row][x + ppu_marginLeft(ppu)] =
+      ((((b << 3) | (b >> 2)) * ppu->brightScale) >> 16) << 0 |
+      ((((g << 3) | (g >> 2)) * ppu->brightScale) >> 16) << 8 |
+      ((((r << 3) | (r >> 2)) * ppu->brightScale) >> 16) << 16;
+    return;
+  }
   if(x < 0 || x > 255) {
     uint32_t *margin = &ppu->marginBuffer[(y - 1) + (ppu->evenFrame ? 0 : 239)][ppu_marginIndex(ppu, x)];
     *margin = ((((b << 3) | (b >> 2)) * ppu->brightScale) >> 16) << 0 |
@@ -504,7 +559,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
           }
           if (lx != ppu->layerCache[curLayer]) {
             int marginTile = PPU_MARGIN_TILE_VRAM;
-            if((x < 0 || x > 255) && ppu->marginTile != NULL) {
+            if((x < 0 || x > 255 || ppu->onExtraLine) && ppu->marginTile != NULL) {
               PpuMarginPixel query = {curLayer, lx, ly, x, y, ppu_bgTilemapAddress(ppu, lx & 0x3ff, ly & 0x3ff, curLayer)};
               marginTile = ppu->marginTile(ppu->marginContext, &query);
             }
@@ -523,7 +578,9 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
       } else {
         // get a pixel from the sprite buffer
         pixel = 0;
-        if(x < 0 || x > 255) {
+        if(ppu->onExtraLine) {
+          // no sprites on extra lines
+        } else if(x < 0 || x > 255) {
           int m = ppu_marginIndex(ppu, x);
           if(ppu->objMarginPriorityBuffer[m] == curPriority) pixel = ppu->objMarginPixelBuffer[m];
         } else if(ppu->objPriorityBuffer[x] == curPriority) pixel = ppu->objPixelBuffer[x];

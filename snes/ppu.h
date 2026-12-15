@@ -10,6 +10,8 @@ typedef struct Ppu Ppu;
 // Widest margin rendered on each side of the 256-pixel view. Sprite x is 9 bits, so a wider
 // margin could not tell a right-margin sprite from one far off the left edge.
 #define PPU_MAX_MARGIN 128
+// Most extra lines rendered above or below the native ones (ppu_setExtraLines).
+#define PPU_MAX_EXTRA_LINES 192
 #define PPU_MARGIN_TILE_VRAM (-1)
 #define PPU_MARGIN_TILE_TRANSPARENT (-2)
 // A background pixel in a margin.
@@ -18,7 +20,8 @@ typedef struct PpuMarginPixel {
   // tilemap coordinates, scroll applied, unwrapped
   int x;
   int y;
-  // screen column (negative in the left margin) and line
+  // screen column (negative in the left margin) and line (below 1 or past the last line on an
+  // extra line)
   int screenX;
   int line;
   // the tilemap word the hardware would read there
@@ -164,6 +167,15 @@ struct Ppu {
   uint8_t objMarginPriorityBuffer[2 * PPU_MAX_MARGIN];
   // per line, even and odd frame: left margin then right margin, one XRGB word per pixel
   uint32_t marginBuffer[239 * 2][2 * PPU_MAX_MARGIN];
+  // extra lines: extraAbove lines at screen lines extraAnchor - extraAbove .. extraAnchor - 1,
+  // rendered right after line extraAnchor with its state, and extraBelow lines after line 224 with
+  // its state; every background pixel asks the margin provider, no sprites are drawn
+  int extraAbove;
+  int extraBelow;
+  int extraAnchor;
+  bool onExtraLine;
+  // even and odd frame: the lines above, then those below, each left margin to right margin
+  uint32_t extraBuffer[2][2 * PPU_MAX_EXTRA_LINES][256 + 2 * PPU_MAX_MARGIN];
 };
 
 Ppu* ppu_init(Snes* snes);
@@ -184,5 +196,11 @@ void ppu_setMargins(Ppu* ppu, int width, PpuMarginTile provider, void* context);
 void ppu_setMarginShift(Ppu* ppu, int shift);
 // writes (256 + 2 * width) * 2 XRGB words per line, 480 lines, laid out like ppu_putPixels
 void ppu_putWidePixels(Ppu* ppu, uint8_t* pixels);
+// above and below 0 to PPU_MAX_EXTRA_LINES, anchor 0 to 223 (a 0-based screen line); 0 lines turn
+// them off. The native lines are untouched.
+void ppu_setExtraLines(Ppu* ppu, int above, int below, int anchor);
+// writes the lines above, then those below, each as two rows of (256 + 2 * width) * 2 XRGB words
+// laid out like ppu_putWidePixels' rows
+void ppu_putExtraLines(Ppu* ppu, uint8_t* pixels);
 
 #endif
