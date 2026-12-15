@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -77,6 +78,7 @@ static void ppu_evaluateMarginSprites(Ppu* ppu, int line);
 static int ppu_marginIndex(Ppu* ppu, int x);
 static int ppu_marginLeft(Ppu* ppu);
 static void ppu_runExtraLine(Ppu* ppu, int y);
+static void ppu_forgetMarginWords(Ppu* ppu);
 static int ppu_marginRight(Ppu* ppu);
 static void ppu_handleOPT(Ppu* ppu, int layer, int* lx, int* ly);
 static void ppu_calculateMode7Starts(Ppu* ppu, int y);
@@ -320,6 +322,7 @@ void ppu_runLine(Ppu* ppu, int line) {
   // actual line
   if(ppu->mode == 7) ppu_calculateMode7Starts(ppu, line);
   ppu->layerCache[0] = ppu->layerCache[1] = ppu->layerCache[2] = ppu->layerCache[3] = -1;
+  ppu_forgetMarginWords(ppu);
   for(int x = 0; x < 256; x+=4) {
     ppu_handlePixel(ppu, x + 0, line);
     ppu_handlePixel(ppu, x + 1, line);
@@ -330,8 +333,10 @@ void ppu_runLine(Ppu* ppu, int line) {
     memset(ppu->objMarginPixelBuffer, 0, sizeof(ppu->objMarginPixelBuffer));
     if(!ppu->forcedBlank) ppu_evaluateMarginSprites(ppu, line - 1);
     ppu->layerCache[0] = ppu->layerCache[1] = ppu->layerCache[2] = ppu->layerCache[3] = -1;
+  ppu_forgetMarginWords(ppu);
     for(int x = -ppu_marginLeft(ppu); x < 0; x++) ppu_handlePixel(ppu, x, line);
     ppu->layerCache[0] = ppu->layerCache[1] = ppu->layerCache[2] = ppu->layerCache[3] = -1;
+  ppu_forgetMarginWords(ppu);
     for(int x = 256; x < 256 + ppu_marginRight(ppu); x++) ppu_handlePixel(ppu, x, line);
   }
   if(ppu->extraAbove > 0 && line - 1 == ppu->extraAnchor) {
@@ -340,6 +345,10 @@ void ppu_runLine(Ppu* ppu, int line) {
   if(ppu->extraBelow > 0 && line == 224) {
     for(int y = 224; y < 224 + ppu->extraBelow; y++) ppu_runExtraLine(ppu, y);
   }
+}
+
+static void ppu_forgetMarginWords(Ppu* ppu) {
+  for(int layer = 0; layer < 4; layer++) ppu->marginWordX[layer] = INT_MIN;
 }
 
 // an extra line at 0-based screen line y, with the state of the line just drawn
@@ -354,6 +363,7 @@ static void ppu_runExtraLine(Ppu* ppu, int y) {
   }
   ppu->onExtraLine = true;
   ppu->layerCache[0] = ppu->layerCache[1] = ppu->layerCache[2] = ppu->layerCache[3] = -1;
+  ppu_forgetMarginWords(ppu);
   for(int x = -left; x < 256 + right; x++) ppu_handlePixel(ppu, x, y + 1);
   ppu->onExtraLine = false;
 }
@@ -560,8 +570,14 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
           if (lx != ppu->layerCache[curLayer]) {
             int marginTile = PPU_MARGIN_TILE_VRAM;
             if((x < 0 || x > 255 || ppu->onExtraLine) && ppu->marginTile != NULL) {
-              PpuMarginPixel query = {curLayer, lx, ly, x, y, ppu_bgTilemapAddress(ppu, lx & 0x3ff, ly & 0x3ff, curLayer)};
-              marginTile = ppu->marginTile(ppu->marginContext, &query);
+              // asked once for each 8 by 8 tile a run of pixels crosses
+              if((lx >> 3) != ppu->marginWordX[curLayer] || (ly >> 3) != ppu->marginWordY[curLayer]) {
+                PpuMarginPixel query = {curLayer, lx, ly, x, y, ppu_bgTilemapAddress(ppu, lx & 0x3ff, ly & 0x3ff, curLayer)};
+                ppu->marginWord[curLayer] = ppu->marginTile(ppu->marginContext, &query);
+                ppu->marginWordX[curLayer] = lx >> 3;
+                ppu->marginWordY[curLayer] = ly >> 3;
+              }
+              marginTile = ppu->marginWord[curLayer];
             }
             if(marginTile == PPU_MARGIN_TILE_VRAM) {
               ppu_getPixelForBgLayer(ppu, lx & 0x3ff, ly & 0x3ff, curLayer);

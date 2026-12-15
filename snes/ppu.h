@@ -27,7 +27,8 @@ typedef struct PpuMarginPixel {
   // the tilemap word the hardware would read there
   uint16_t tilemapAddress;
 } PpuMarginPixel;
-// Returns the tilemap word for the pixel, PPU_MARGIN_TILE_VRAM to read the tilemap as the hardware
+// Asked once for each 8 by 8 tile a run of margin or extra-line pixels crosses. Returns the tilemap
+// word for the pixel, PPU_MARGIN_TILE_VRAM to read the tilemap as the hardware
 // would, or PPU_MARGIN_TILE_TRANSPARENT.
 typedef int (*PpuMarginTile)(void* context, const PpuMarginPixel* pixel);
 
@@ -174,6 +175,10 @@ struct Ppu {
   int extraBelow;
   int extraAnchor;
   bool onExtraLine;
+  // the margin provider's last word per layer and the 8-pixel tile it is for
+  int marginWord[4];
+  int marginWordX[4];
+  int marginWordY[4];
   // even and odd frame: the lines above, then those below, each left margin to right margin
   uint32_t extraBuffer[2][2 * PPU_MAX_EXTRA_LINES][256 + 2 * PPU_MAX_MARGIN];
 };
