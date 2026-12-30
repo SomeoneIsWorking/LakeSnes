@@ -179,6 +179,9 @@ struct Ppu {
   int marginWord[4];
   int marginWordX[4];
   int marginWordY[4];
+  // what is added to a background's scroll in the frame drawn, outside the machine's state
+  int layerOffsetX[4];
+  int layerOffsetY[4];
   // even and odd frame: the lines above, then those below, each left margin to right margin
   uint32_t extraBuffer[2][2 * PPU_MAX_EXTRA_LINES][256 + 2 * PPU_MAX_MARGIN];
 };
@@ -199,6 +202,10 @@ void ppu_putPixels(Ppu* ppu, uint8_t* pixels);
 void ppu_setMargins(Ppu* ppu, int width, PpuMarginTile provider, void* context);
 // -width to width: the left margin is width + shift columns, the right width - shift
 void ppu_setMarginShift(Ppu* ppu, int shift);
+// Moves what background `layer` (0 to 3) shows by x and y pixels, as a larger scroll would. Where that brings in
+// what the native view of the layer does not hold, the margin provider is asked, on the native columns and lines
+// too. 0, 0 draws as the hardware does. Mode 7 ignores it.
+void ppu_setLayerOffset(Ppu* ppu, int layer, int x, int y);
 // writes (256 + 2 * width) * 2 XRGB words per line, 480 lines, laid out like ppu_putPixels
 void ppu_putWidePixels(Ppu* ppu, uint8_t* pixels);
 // above and below 0 to PPU_MAX_EXTRA_LINES, anchor 0 to 223 (a 0-based screen line); 0 lines turn

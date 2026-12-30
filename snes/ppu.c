@@ -109,6 +109,8 @@ Ppu* ppu_init(Snes* snes) {
   ppu->extraBelow = 0;
   ppu->extraAnchor = 0;
   ppu->onExtraLine = false;
+  memset(ppu->layerOffsetX, 0, sizeof(ppu->layerOffsetX));
+  memset(ppu->layerOffsetY, 0, sizeof(ppu->layerOffsetY));
   memset(ppu->extraBuffer, 0, sizeof(ppu->extraBuffer));
   return ppu;
 }
@@ -399,6 +401,20 @@ void ppu_setMarginShift(Ppu* ppu, int shift) {
   ppu->marginShift = shift < -width ? -width : (shift > width ? width : shift);
 }
 
+void ppu_setLayerOffset(Ppu* ppu, int layer, int x, int y) {
+  ppu->layerOffsetX[layer] = x;
+  ppu->layerOffsetY[layer] = y;
+}
+
+// whether the native view of a background holds what it shows at x, y
+static bool ppu_inNativeView(Ppu* ppu, int layer, int x, int y) {
+  if(x < 0 || x > 255 || ppu->onExtraLine) return false;
+  int shownX = x + ppu->layerOffsetX[layer];
+  int shownY = y + ppu->layerOffsetY[layer];
+  if(ppu->layerOffsetY[layer] != 0 && (shownY < 1 || shownY > 224)) return false;
+  return shownX >= 0 && shownX <= 255;
+}
+
 // left margin x -left..-1 at 0..left-1, right margin 256.. at left..
 static int ppu_marginIndex(Ppu* ppu, int x) {
   int left = ppu_marginLeft(ppu);
@@ -554,7 +570,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
         if(ppu->mode == 7) {
           pixel = ppu_getPixelForMode7(ppu, lx, curLayer, curPriority);
         } else {
-          lx += ppu->bgLayer[curLayer].hScroll;
+          lx += ppu->bgLayer[curLayer].hScroll + ppu->layerOffsetX[curLayer];
           if(ppu->mode == 5 || ppu->mode == 6) {
             lx *= 2;
             lx += (sub || ppu->bgLayer[curLayer].mosaicEnabled) ? 0 : 1;
@@ -563,13 +579,13 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
               ly += (ppu->evenFrame || ppu->bgLayer[curLayer].mosaicEnabled) ? 0 : 1;
             }
           }
-          ly += ppu->bgLayer[curLayer].vScroll;
+          ly += ppu->bgLayer[curLayer].vScroll + ppu->layerOffsetY[curLayer];
           if(ppu->mode == 2 || ppu->mode == 4 || ppu->mode == 6) {
             ppu_handleOPT(ppu, curLayer, &lx, &ly);
           }
           if (lx != ppu->layerCache[curLayer]) {
             int marginTile = PPU_MARGIN_TILE_VRAM;
-            if((x < 0 || x > 255 || ppu->onExtraLine) && ppu->marginTile != NULL) {
+            if(ppu->marginTile != NULL && !ppu_inNativeView(ppu, curLayer, x, y)) {
               // asked once for each 8 by 8 tile a run of pixels crosses
               if((lx >> 3) != ppu->marginWordX[curLayer] || (ly >> 3) != ppu->marginWordY[curLayer]) {
                 PpuMarginPixel query = {curLayer, lx, ly, x, y, ppu_bgTilemapAddress(ppu, lx & 0x3ff, ly & 0x3ff, curLayer)};
